@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Login + Dashboard</title>
+<style>
+  body { font-family: Arial; padding: 20px; }
+  form { max-width: 300px; margin-bottom: 20px; }
+  label { display: block; margin-top: 10px; }
+  input { width: 100%; padding: 8px; margin-top: 5px; }
+  button { margin-top: 15px; padding: 10px 15px; cursor: pointer; }
+  #dashboard { margin-top: 20px; }
+  pre { background: #f0f0f0; padding: 10px; }
+  #error { color: red; }
+</style>
+</head>
+<body>
+
+<div id="login-container">
+  <form id="login-form">
+    <h2>Login</h2>
+    <label>Email:</label>
+    <input type="text" id="email" required>
+    <label>Password:</label>
+    <input type="password" id="password" required>
+    <button type="submit">Login</button>
+    <p id="error"></p>
+  </form>
+</div>
+
+<div id="dashboard" style="display:none;">
+  <h2 id="welcome"></h2>
+  <pre id="user-data"></pre>
+  <button id="logout">Logout</button>
+</div>
+
+<script type="module">
+let accessToken = null;
+let refreshToken = null;
+let isRefreshing = false;
+let refreshQueue = [];
+const API_URL = "http://localhost:7777";
+
+function processQueue(error, token = null) {
+  refreshQueue.forEach(p => error ? p.reject(error) : p.resolve(token));
+  refreshQueue = [];
+}
+
+async function login(email, password) {
+  const res = await fetch(`${API_URL}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password })
+  });
+  if (!res.ok) throw new Error("Invalid credentials");
+  const data = await res.json();
+  accessToken = data.access_token;
+  refreshToken = data.refresh_token;
+  return data.user;
+}
+
+async function refreshAccessToken() {
+  if (isRefreshing) return new Promise((resolve, reject) => refreshQueue.push({resolve, reject}));
+  isRefreshing = true;
+  try {
+    const res = await fetch(`${API_URL}/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken })
+    });
+    if (!res.ok) throw new Error("Refresh failed");
+    const data = await res.json();
+    accessToken = data.access_token;
+    refreshToken = data.refresh_token;
+    processQueue(null, accessToken);
+    return accessToken;
+  } catch (err) {
+    processQueue(err, null);
+    throw err;
+  } finally {
+    isRefreshing = false;
+  }
+}
+
+async function fetchWithAuth(url, options = {}) {
+  if (!accessToken) throw new Error("Not logged in");
+  options.headers = { ...options.headers, "Authorization": `Bearer ${accessToken}` };
+  let res = await fetch(url, options);
+  if (res.status === 401) {
+    await refreshAccessToken();
+    options.headers["Authorization"] = `Bearer ${accessToken}`;
+    res = await fetch(url, options);
+  }
+  return res;
+}
+
+const loginForm = document.getElementById("login-form");
+const loginContainer = document.getElementById("login-container");
+const dashboard = document.getElementById("dashboard");
+const welcomeText = document.getElementById("welcome");
+const userDataEl = document.getElementById("user-data");
+const logoutBtn = document.getElementById("logout");
+const errorEl = document.getElementById("error");
+
+let currentUser = null;
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  errorEl.textContent = "";
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+
+  try {
+    currentUser = await login(email, password);
+    showDashboard();
+    await loadUserData(); // fetch only this user
+  } catch (err) {
+    errorEl.textContent = err.message;
+  }
+});
+
+async function loadUserData() {
+  try {
+    const res = await fetchWithAuth(`${API_URL}/protected`);
+    if (res.ok) {
+      const data = await res.json();
+      userDataEl.textContent = JSON.stringify(data.user, null, 2);
+    } else {
+      userDataEl.textContent = "Failed to fetch user data";
+    }
+  } catch (err) {
+    userDataEl.textContent = "Error: " + err.message;
+  }
+}
+
+logoutBtn.addEventListener("click", () => {
+  accessToken = null;
+  refreshToken = null;
+  currentUser = null;
+  loginContainer.style.display = "block";
+  dashboard.style.display = "none";
+  loginForm.reset();
+});
+
+function showDashboard() {
+  loginContainer.style.display = "none";
+  dashboard.style.display = "block";
+  welcomeText.textContent = `Welcome, ${currentUser.name} (${currentUser.role})`;
+}
+</script>
+
+</body>
+</html>
