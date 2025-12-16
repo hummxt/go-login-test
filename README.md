@@ -36,7 +36,7 @@ Cavab (JSON):
     "university": "ADA Universiteti",
     "specialty": "Software Engineering",
     "age": 24,
-    "phone": "+994503334455"
+    "phone": "+994555555555"
   }
 }
 
